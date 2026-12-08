@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>主备网关切换 × 交换机 MAC 学习 演练</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #1e293b; --panel2: #273449; --line: #334155;
+    --txt: #e2e8f0; --dim: #94a3b8; --ok: #22c55e; --warn: #f59e0b;
+    --bad: #ef4444; --info: #38bdf8; --old: #f97316; --new: #4ade80;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt);
+         font:14px/1.6 "PingFang SC","Microsoft YaHei",system-ui,sans-serif; }
+  header { padding:16px 24px; border-bottom:1px solid var(--line);
+           display:flex; align-items:baseline; gap:16px; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; }
+  header .sub { color:var(--dim); font-size:12px; }
+  .wrap { display:grid; grid-template-columns: 380px 1fr; gap:16px; padding:16px 24px; }
+  @media (max-width: 1100px){ .wrap{grid-template-columns:1fr;} }
+  .panel { background:var(--panel); border:1px solid var(--line);
+           border-radius:10px; padding:14px 16px; margin-bottom:16px; }
+  .panel h2 { font-size:14px; margin:0 0 10px; color:var(--info); }
+  button { background:var(--panel2); color:var(--txt); border:1px solid var(--line);
+           border-radius:6px; padding:7px 12px; cursor:pointer; font-size:13px; margin:3px 4px 3px 0;}
+  button:hover { border-color:var(--info); }
+  button.primary { background:#1d4ed8; border-color:#2563eb; }
+  button.danger { background:#7f1d1d; border-color:#b91c1c; }
+  button.warn { background:#78350f; border-color:#b45309; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  label.chk { display:inline-flex; align-items:center; gap:5px; color:var(--dim); margin:3px 0;}
+  /* 拓扑图 */
+  .topo { position:relative; height:260px; background:var(--bg);
+          border:1px solid var(--line); border-radius:8px; overflow:hidden;}
+  .node { position:absolute; transform:translate(-50%,-50%);
+          background:var(--panel2); border:1px solid var(--line); border-radius:8px;
+          padding:6px 10px; text-align:center; min-width:86px; font-size:12px; z-index:2;}
+  .node b { display:block; font-size:13px; }
+  .node small { color:var(--dim); word-break:break-all; }
+  .node.sw { background:#164e63; border-color:#0e7490;}
+  .node.gw-active { border-color:var(--ok); box-shadow:0 0 10px rgba(34,197,94,.5);}
+  .node.gw-standby { opacity:.55; }
+  .node .badge { display:inline-block; font-size:11px; padding:0 6px; border-radius:9px; margin-top:3px;}
+  .badge.on { background:var(--ok); color:#052e16;}
+  .badge.off { background:var(--line); color:var(--dim);}
+  svg.links { position:absolute; inset:0; width:100%; height:100%; z-index:1;}
+  /* 表 */
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th,td { border:1px solid var(--line); padding:5px 8px; text-align:left; }
+  th { background:var(--panel2); color:var(--dim); font-weight:600;}
+  .tag { display:inline-block; padding:1px 7px; border-radius:9px; font-size:11px;}
+  .tag.old_master { background:#7c2d12; color:#fed7aa;}
+  .tag.new_master { background:#14532d; color:#bbf7d0;}
+  .tag.terminal { background:#1e3a8a; color:#bfdbfe;}
+  .empty { color:var(--dim); font-size:12px; padding:6px 0;}
+  /* 恢复状态 */
+  .recovery { border-radius:10px; padding:12px 14px; margin-bottom:16px; border:1px solid var(--line);}
+  .recovery.ok { background:#052e16; border-color:var(--ok);}
+  .recovery.bad { background:#450a0a; border-color:var(--bad);}
+  .recovery.wait { background:#451a03; border-color:var(--warn);}
+  .recovery .big { font-size:15px; font-weight:700; margin-bottom:4px;}
+  .cond { font-size:12.5px; color:var(--dim); }
+  .cond .yes { color:var(--ok);} .cond .no { color:var(--bad);}
+  /* 路径 trace */
+  .hop { border-left:3px solid var(--info); background:var(--panel2);
+         border-radius:0 6px 6px 0; padding:7px 10px; margin:6px 0; font-size:12.5px;}
+  .hop.flip { border-left-color:var(--bad); }
+  .hop.endpoint { border-left-color:var(--dim); }
+  .hop b { color:var(--info);}
+  .hop.flip b { color:var(--bad);}
+  .hop code { color:#fcd34d; }
+  /* 事件流 */
+  .events { max-height:330px; overflow:auto; font-size:12.5px;}
+  .ev { padding:4px 8px; border-bottom:1px solid var(--line); display:flex; gap:8px;}
+  .ev .idx { color:var(--dim); min-width:34px;}
+  .ev.k-recover { background:#052e16;} .ev.k-warn { background:#450a0a;}
+  .ev.k-hold,.ev.k-release,.ev.k-drop { background:#431407;}
+  .ev.k-switchover { background:#1e1b4b;} .ev.k-garp,.ev.k-age { background:#0c4a6e;}
+  .pill { font-size:11px; padding:0 6px; border-radius:9px; background:var(--line);
+          color:var(--dim); height:fit-content; white-space:nowrap;}
+  .held-item { background:var(--panel2); border:1px solid var(--line); border-radius:8px;
+               padding:8px 10px; margin:6px 0; font-size:12.5px;}
+  .muted { color:var(--dim); font-size:12px;}
+  .seq { color:#fcd34d; font-weight:700;}
+</style>
+</head>
+<body>
+<header>
+  <h1>主备网关切换 × 交换机 MAC 学习 演练</h1>
+  <span class="sub">两台交换机各接一台网关(GW1/GW2 共享虚拟 MAC <code>{{ vmac }}</code>)和一个终端(HA/HB) · 源 MAC 学习入端口 · 目的未知则泛洪</span>
+</header>
+
+<div class="wrap">
+  <!-- 左列 -->
+  <div>
+    <div id="recovery-box"></div>
+
+    <div class="panel">
+      <h2>① 终端试发(编号请求)</h2>
+      <p class="muted">请求发往虚拟 MAC。切换前可勾选暂扣原主应答, 留一份迟发报文。</p>
+      {% for t in terminals %}
+      <div style="border-top:1px solid var(--line); padding-top:8px; margin-top:6px;">
+        <b>终端 {{ t }}</b><br>
+        <label class="chk"><input type="checkbox" id="hold-{{t}}"> 暂扣本次原主应答(仅切换前生效)</label><br>
+        <button onclick="sendReq('{{t}}')">从 {{ t }} 发送请求 #<span id="nextseq-{{t}}"></span></button>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="panel">
+      <h2>② 主备切换 / 收敛手段</h2>
+      <button class="primary" id="btn-switch" onclick="act('/api/switchover')">执行切主 GW1 → GW2</button>
+      <button class="warn" onclick="act('/api/garp')">新主 GW2 发送免费 ARP</button>
+      <button onclick="act('/api/age')">MAC 表老化清空</button>
+      <button class="danger" onclick="act('/api/reset')">重置演练</button>
+      <p class="muted" style="margin-bottom:0">切主后交换机表项不会自动改变; 免费 ARP 让两台交换机逐跳重新学习, 老化则让后续未知帧泛洪重建。</p>
+    </div>
+
+    <div class="panel">
+      <h2>③ 暂扣的旧主应答(迟发报文)</h2>
+      <div id="held-box"><div class="empty">暂无暂扣报文</div></div>
+      <p class="muted" style="margin-bottom:0">放行可观察旧应答把 vMAC 表项学回旧路; 丢弃可立即消除该风险、缩短等待。</p>
+    </div>
+  </div>
+
+  <!-- 右列 -->
+  <div>
+    <div class="panel">
+      <h2>网络拓扑与当前主</h2>
+      <div class="topo" id="topo">
+        <svg class="links" viewBox="0 0 800 260" preserveAspectRatio="none">
+          <line x1="110" y1="80"  x2="270" y2="130" stroke="#475569" stroke-width="2"/>
+          <line x1="110" y1="190" x2="270" y2="130" stroke="#475569" stroke-width="2"/>
+          <line x1="360" y1="130" x2="440" y2="130" stroke="#475569" stroke-width="3"/>
+          <line x1="530" y1="130" x2="690" y2="80"  stroke="#475569" stroke-width="2"/>
+          <line x1="530" y1="130" x2="690" y2="190" stroke="#475569" stroke-width="2"/>
+        </svg>
+        <div class="node" style="left:110px;top:80px"><b>HA</b><small>{{ terminals['HA'] }}</small></div>
+        <div class="node" style="left:110px;top:190px"><b>GW1</b><small>{{ gateways['GW1'] }}</small><div id="badge-GW1"></div></div>
+        <div class="node sw" style="left:315px;top:130px"><b>SW1</b><small>p1 HA · p2 GW1 · p3 SW2</small></div>
+        <div class="node sw" style="left:485px;top:130px"><b>SW2</b><small>p1 GW2 · p2 HB · p3 SW1</small></div>
+        <div class="node" style="left:690px;top:80px"><b>GW2</b><small>{{ gateways['GW2'] }}</small><div id="badge-GW2"></div></div>
+        <div class="node" style="left:690px;top:190px"><b>HB</b><small>{{ terminals['HB'] }}</small></div>
+      </div>
+      <p class="muted" style="margin:8px 0 0">网关共享虚拟 MAC <code>{{ vmac }}</code>; 任意时刻只有当前主能用它生成应答。</p>
+    </div>
+
+    <div class="panel">
+      <h2>两台交换机的 MAC 表(学习结果)</h2>
+      <div id="tables"></div>
+    </div>
+
+    <div class="panel">
+      <h2>最近一次试发路径 / 旧应答去向</h2>
+      <div id="summary" class="muted"></div>
+      <div id="trace"><div class="empty">尚未操作</div></div>
+    </div>
+
+    <div class="panel">
+      <h2>事件时间线</h2>
+      <div class="events" id="events"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const VMAC = "{{ vmac }}";
+let STATE = null;
+
+async function api(url, method="POST", body=null){
+  const opt = {method, headers:{"Content-Type":"application/json"}};
+  if (body) opt.body = JSON.stringify(body);
+  const r = await fetch(url, opt);
+  STATE = await r.json();
+  if (STATE.error) alert(STATE.error);
+  render();
+}
+const act = (u) => api(u);
+function sendReq(t){
+  api("/api/request", "POST", {terminal:t, hold:document.getElementById("hold-"+t).checked});
+}
+function release(id){ api("/api/release/"+id); }
+function discard(id){ if(confirm("丢弃这份旧应答?")) api("/api/discard/"+id); }
+
+function esc(s){ return String(s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+function render(){
+  if (!STATE) return;
+  // 恢复状态
+  const r = STATE.recovery;
+  const box = document.getElementById("recovery-box");
+  const cls = r.recovered ? "ok" : (r.cond_switch ? "wait" : "bad");
+  const icon = r.recovered ? "✅ 已恢复" : (r.cond_switch ? "⏳ 收敛中 / 存在风险" : "🟢 初始状态(原主承载)");
+  box.innerHTML = `<div class="recovery ${cls}">
+      <div class="big">${icon}</div>
+      <div>${esc(r.msg)}</div>
+      <div class="cond" style="margin-top:6px">
+        条件1 已切到 GW2: <span class="${r.cond_switch?'yes':'no'}">${r.cond_switch?'✔':'✘'}</span> ·
+        条件2 两台交换机 vMAC 均指向新主: <span class="${r.cond_tables?'yes':'no'}">${r.cond_tables?'✔':'✘'}</span>
+        (SW1: <span class="${r.pointing.SW1?'yes':'no'}">${r.pointing.SW1?'新主':'旧路/无表项'}</span>,
+         SW2: <span class="${r.pointing.SW2?'yes':'no'}">${r.pointing.SW2?'新主':'旧路/无表项'}</span>) ·
+        条件3 旧应答已清空(发完且未改路或丢弃): <span class="${r.cond_drained?'yes':'no'}">${r.cond_drained?'✔':'✘'}</span>
+      </div></div>`;
+
+  // 主备徽标 & 按钮
+  for (const gw of ["GW1","GW2"]){
+    const on = STATE.active === gw;
+    const el = document.getElementById("badge-"+gw);
+    el.innerHTML = `<span class="badge ${on?'on':'off'}">${on?'当前主':'备/已降级'}</span>`;
+    el.closest(".node").classList.toggle("gw-active", on);
+    el.closest(".node").classList.toggle("gw-standby", !on);
+  }
+  document.getElementById("btn-switch").disabled = STATE.switched;
+  for (const t of ["HA","HB"]) document.getElementById("nextseq-"+t).textContent = STATE.next_seq;
+
+  // 暂扣队列
+  const hb = document.getElementById("held-box");
+  hb.innerHTML = STATE.held.length ? STATE.held.map(h => `
+    <div class="held-item">
+      held_id=<b>${h.held_id}</b> · 请求 <span class="seq">#${h.seq}</span> ·
+      源 <code>${h.src}</code>(vMAC) → 目的终端 <b>${h.dst_name}</b> · ${esc(h.reason)}<br>
+      <button class="warn" onclick="release(${h.held_id})">放行(迟发)</button>
+      <button class="danger" onclick="discard(${h.held_id})">丢弃(缩短等待)</button>
+    </div>`).join("") : `<div class="empty">暂无暂扣报文</div>`;
+
+  // MAC 表
+  const tb = document.getElementById("tables");
+  tb.innerHTML = ["SW1","SW2"].map(sw => {
+    const rows = Object.entries(STATE.mac_tables[sw] || {});
+    const body = rows.length ? rows.map(([mac,e]) => `
+      <tr><td><code>${mac}</code>${mac===VMAC?' <span class="pill">vMAC</span>':''}</td>
+          <td>端口 ${e.port}</td><td>经 ${esc(e.via)}</td>
+          <td><span class="tag ${e.origin}">${e.origin==='old_master'?'旧主学来':e.origin==='new_master'?'新主学来':'终端学来'}</span></td></tr>`).join("")
+        : `<tr><td colspan="4" class="empty">空表 —— 未知目的将泛洪</td></tr>`;
+    return `<div style="margin-bottom:12px"><b>${sw}</b>
+      <table><tr><th>MAC</th><th>端口</th><th>对端</th><th>表项来源</th></tr>${body}</table></div>`;
+  }).join("");
+
+  // trace
+  document.getElementById("summary").textContent = STATE.last_action_summary || "";
+  const tr = document.getElementById("trace");
+  if (!STATE.last_trace || !STATE.last_trace.length){
+    tr.innerHTML = `<div class="empty">本动作无帧进入链路(如切换/老化/丢弃)</div>`;
+  } else {
+    tr.innerHTML = STATE.last_trace.map(h => {
+      if (h.switch === null){
+        return `<div class="hop endpoint"><b>端点动作</b> — ${esc(h.detail)}</div>`;
+      }
+      const flip = h.learned && h.detail.includes("改路");
+      const learn = h.learned ? `学习 <code>${h.learned.mac}</code> → 端口${h.learned.port}(经 ${esc(h.learned.via)})` : "不学习";
+      const fwd = h.flooded ? "泛洪出端口 " + h.out_ports.join(",")
+                  : h.dropped ? "丢弃(入端口即命中端口)"
+                  : "单播转发 → 端口" + h.out_ports.join(",");
+      return `<div class="hop ${flip?'flip':''}"><b>${h.switch}</b> 端口${h.in_port}入帧:
+        ${learn}; 目的 <code>${h.lookup_mac}</code>: ${esc(fwd)}<br><span class="muted">${esc(h.detail)}</span></div>`;
+    }).join("");
+  }
+
+  // 事件
+  document.getElementById("events").innerHTML = STATE.events.slice().reverse().map(e =>
+    `<div class="ev k-${e.kind}"><span class="idx">#${e.index}</span><span class="pill">${esc(e.kind)}</span><span>${esc(e.text)}</span></div>`
+  ).join("");
+}
+render = render.bind(null);
+// 初始状态由模板注入
+STATE = {{ snap | tojson }};
+render();
+</script>
+</body>
+</html>
