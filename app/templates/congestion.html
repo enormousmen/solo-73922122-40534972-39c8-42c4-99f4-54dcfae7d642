@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>互联口拥塞 · 节拍排队演练 (SW2→SW1)</title>
+<style>
+  :root {
+    --bg:#0f172a; --panel:#1e293b; --panel2:#273449; --line:#334155;
+    --txt:#e2e8f0; --dim:#94a3b8; --ok:#22c55e; --warn:#f59e0b;
+    --bad:#ef4444; --info:#38bdf8; --normal:#fbbf24; --garp:#38bdf8;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt);
+         font:14px/1.6 "PingFang SC","Microsoft YaHei",system-ui,sans-serif; }
+  header { padding:14px 24px; border-bottom:1px solid var(--line);
+           display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; }
+  header .sub { color:var(--dim); font-size:12px; }
+  header a.nav { color:var(--info); text-decoration:none; font-size:13px;
+                 border:1px solid var(--line); border-radius:6px; padding:6px 12px; background:var(--panel2); }
+  header a.nav:hover { border-color:var(--info); }
+  .beat-pill { font-size:14px; font-weight:700; background:#0c4a6e; color:#bae6fd;
+               border:1px solid #0369a1; border-radius:999px; padding:4px 14px; }
+  .master-pill { font-size:12px; border-radius:999px; padding:3px 12px; border:1px solid var(--line); }
+  .master-pill.gw1 { background:#431407; color:#fdba74; border-color:#b45309; }
+  .master-pill.gw2 { background:#052e16; color:#86efac; border-color:#15803d; }
+  .wrap { display:grid; grid-template-columns:400px 1fr; gap:16px; padding:16px 24px; }
+  @media (max-width:1200px){ .wrap{grid-template-columns:1fr;} }
+  .panel { background:var(--panel); border:1px solid var(--line);
+           border-radius:10px; padding:14px 16px; margin-bottom:16px; }
+  .panel h2 { font-size:14px; margin:0 0 10px; color:var(--info); display:flex; align-items:center; gap:8px; }
+  .panel h2 .hint { font-size:11px; color:var(--dim); font-weight:400; }
+  button { background:var(--panel2); color:var(--txt); border:1px solid var(--line);
+           border-radius:6px; padding:7px 12px; cursor:pointer; font-size:13px; margin:3px 4px 3px 0; }
+  button:hover { border-color:var(--info); }
+  button.primary { background:#1d4ed8; border-color:#2563eb; font-size:15px; font-weight:700; padding:10px 22px; }
+  button.danger { background:#7f1d1d; border-color:#b91c1c; }
+  button.warn { background:#78350f; border-color:#b45309; }
+  button.cyan { background:#0c4a6e; border-color:#0369a1; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  button.auto-on { background:#14532d; border-color:#16a34a; box-shadow:0 0 8px rgba(34,197,94,.5); }
+  label.chk { display:inline-flex; align-items:center; gap:5px; color:var(--dim); margin:3px 0;}
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th,td { border:1px solid var(--line); padding:5px 7px; text-align:left; vertical-align:top; }
+  th { background:var(--panel2); color:var(--dim); font-weight:600; white-space:nowrap; }
+  .empty { color:var(--dim); font-size:12px; padding:6px 0; }
+  .muted { color:var(--dim); font-size:12px; }
+  code { color:#fcd34d; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:9px; font-size:11px; white-space:nowrap; }
+  .tag.normal { background:#422006; color:#fde68a; border:1px solid #a16207; }
+  .tag.garp { background:#082f49; color:#bae6fd; border:1px solid #0369a1; }
+  .tag.request { background:#1e3a8a; color:#bfdbfe; }
+  .tag.response { background:#3b0764; color:#e9d5ff; }
+  .tag.queued { background:#451a03; color:#fcd34d; border:1px solid #b45309; }
+  .tag.answered { background:#052e16; color:#86efac; border:1px solid #15803d; }
+  .tag.no_answer { background:#450a0a; color:#fca5a5; border:1px solid #b91c1c; }
+  .wait { font-weight:700; text-align:center; }
+  .wait.w0 { color:var(--ok); } .wait.w1 { color:#fde047; } .wait.w2 { color:var(--warn); }
+  .wait.w3 { color:#fb923c; } .wait.w4 { color:var(--bad); } .wait.w5 { color:#f87171; }
+  /* 拓扑链 */
+  .topo-scroll { overflow-x:auto; }
+  .topo2 { display:grid; grid-template-columns:118px 40px 128px minmax(200px,1fr) 128px 40px 118px;
+           align-items:center; gap:0; min-height:190px; min-width:760px; }
+  .side-stack { display:flex; flex-direction:column; justify-content:space-around; gap:14px; height:170px; }
+  .fan { width:40px; height:170px; }
+  .node { background:var(--panel2); border:1px solid var(--line); border-radius:8px;
+          padding:6px 8px; text-align:center; font-size:12px; z-index:2; }
+  .node b { display:block; font-size:13px; }
+  .node small { color:var(--dim); font-size:10.5px; word-break:break-all; }
+  .node.sw { background:#164e63; border-color:#0e7490; }
+  .node.gw-active { border-color:var(--ok); box-shadow:0 0 10px rgba(34,197,94,.45); }
+  .node.gw-standby { opacity:.55; }
+  .badge { display:inline-block; font-size:10.5px; padding:0 6px; border-radius:9px; margin-top:2px;}
+  .badge.on { background:var(--ok); color:#052e16; } .badge.off { background:var(--line); color:var(--dim);}
+  .link-cell { padding:0 6px; text-align:center; }
+  .link-title { font-size:11.5px; color:#fca5a5; font-weight:700; margin-bottom:4px; }
+  .cong-track { position:relative; min-height:58px; height:auto; border-radius:8px; border:2px solid #7f1d1d;
+                background:repeating-linear-gradient(45deg,#2a1215 0 10px,#241013 10px 20px);
+                display:flex; align-items:center; align-content:center; flex-wrap:wrap;
+                gap:6px; padding:7px 8px; overflow:hidden; }
+  .cong-track.hot { border-color:#ef4444; animation:pulse-border 1s infinite; }
+  @keyframes pulse-border { 0%,100%{box-shadow:0 0 0 rgba(239,68,68,0);} 50%{box-shadow:0 0 12px rgba(239,68,68,.55);} }
+  .cong-track::after { content:""; position:absolute; inset:0; pointer-events:none;
+       background:linear-gradient(90deg, transparent 0%, rgba(239,68,68,.12) 50%, transparent 100%);
+       background-size:200% 100%; animation:march 1.6s linear infinite; }
+  @keyframes march { from{background-position:200% 0;} to{background-position:-20% 0;} }
+  .qchip { position:relative; z-index:1; font-size:11px; border-radius:6px; padding:3px 7px;
+            white-space:nowrap; font-weight:700; }
+  .qchip.normal { background:#78350f; border:1px solid #f59e0b; color:#fde68a; }
+  .qchip.garp { background:#0c4a6e; border:1px solid #38bdf8; color:#bae6fd; }
+  .qchip .wt { font-weight:400; opacity:.85; }
+  .q-empty { color:var(--dim); font-size:12px; margin:auto; }
+  .link-sub { font-size:10.5px; color:var(--dim); margin-top:5px; line-height:1.4; }
+  .queue-count-badge { display:inline-block; background:#b91c1c; color:#fff; border-radius:999px;
+                       font-size:11px; font-weight:700; padding:1px 9px; margin-left:6px; }
+  /* 请求台账 */
+  .req-card { background:var(--panel2); border:1px solid var(--line); border-left-width:4px;
+              border-radius:8px; padding:8px 10px; margin:7px 0; font-size:12.5px; }
+  .req-card.st-queued { border-left-color:var(--warn); }
+  .req-card.st-answered { border-left-color:var(--ok); }
+  .req-card.st-no_answer { border-left-color:var(--bad); }
+  .req-card .head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .req-card .seq { color:#fcd34d; font-weight:700; font-size:13px; }
+  .req-card .detail { color:var(--dim); margin-top:3px; }
+  .req-card .tl { margin-top:5px; padding-left:14px; color:var(--dim); font-size:11.5px; }
+  .req-card .tl li { margin:1px 0; }
+  .status-summary { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+  .status-summary .box { flex:1; min-width:90px; border-radius:8px; padding:7px 10px; text-align:center;
+                         border:1px solid var(--line); background:var(--panel2); }
+  .status-summary .n { font-size:20px; font-weight:800; display:block; }
+  .status-summary .l { font-size:11px; color:var(--dim); }
+  .box.q .n { color:#fcd34d; } .box.a .n { color:#86efac; } .box.x .n { color:#fca5a5; }
+  /* 公平窗口 */
+  .fw { border:1px solid var(--line); border-radius:8px; padding:6px 9px; margin:6px 0; font-size:12px;
+        background:var(--panel2); }
+  .fw.ok { border-color:#15803d; background:#052e16; }
+  .fw.bad { border-color:#b91c1c; background:#450a0a; }
+  .fw .beats { font-weight:700; color:#bae6fd; }
+  /* trace */
+  .hop { border-left:3px solid var(--info); background:var(--panel2);
+         border-radius:0 6px 6px 0; padding:7px 10px; margin:6px 0; font-size:12.5px; }
+  .hop.flip { border-left-color:var(--bad); }
+  .hop b { color:var(--info); } .hop.flip b { color:var(--bad); }
+  .hop code { color:#fcd34d; }
+  .step-box { border:1px dashed #64748b; border-radius:8px; padding:8px 10px; margin-bottom:8px;
+              background:#172033; font-size:12.5px; }
+  /* 事件 */
+  .events { max-height:300px; overflow:auto; font-size:12.5px; }
+  .ev { padding:4px 8px; border-bottom:1px solid var(--line); display:flex; gap:8px; }
+  .ev .idx { color:var(--dim); min-width:30px; }
+  .ev.k-beat-send,.ev.k-scenario { background:#0c4a6e; }
+  .ev.k-answered { background:#052e16; } .ev.k-no-answer { background:#450a0a; }
+  .ev.k-switchover { background:#1e1b4b; } .ev.k-garp { background:#082f49; }
+  .ev.k-warn { background:#450a0a; } .ev.k-beat-idle { opacity:.7; }
+  .pill { font-size:11px; padding:0 6px; border-radius:9px; background:var(--line);
+          color:var(--dim); height:fit-content; white-space:nowrap; }
+  details.script { background:#1a1408; border:1px solid #854d0e; border-radius:10px; padding:10px 14px; margin-bottom:16px; }
+  details.script summary { cursor:pointer; color:#fcd34d; font-weight:700; font-size:13px; }
+  details.script table { margin-top:8px; }
+  .wait-strip { display:flex; flex-direction:column; gap:4px; margin-bottom:10px; font-size:12.5px; }
+  .wait-line { background:var(--panel2); border-radius:6px; padding:5px 9px; border:1px solid var(--line); }
+  .wait-line b { margin-right:6px; }
+  .toolbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .kbd { font-size:10.5px; color:var(--dim); border:1px solid var(--line); border-radius:4px; padding:0 5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🚦 互联口拥塞 · 节拍排队演练</h1>
+  <span class="sub">SW2 → SW1 帧先排队、每拍送一帧、同类 FIFO · SW1 → SW2 即时转发 · 帧实际到达后对端才学习</span>
+  <span class="beat-pill" id="beat-pill">第 0 拍</span>
+  <span class="master-pill gw1" id="master-pill">当前主 GW1</span>
+  <a class="nav" href="/">← 返回原演练(即时逐跳)</a>
+</header>
+
+<div class="wrap">
+  <!-- 左列: 控制 + 台账 -->
+  <div>
+    <div class="panel">
+      <h2>节拍推进 <span class="hint">每点一次 = 推进一拍; 拍初有积压就送一帧</span></h2>
+      <div class="toolbar">
+        <button class="primary" id="btn-step" onclick="stepOnce()">▶ 推进一拍</button>
+        <button class="cyan" id="btn-auto" onclick="toggleAuto()">⏩ 自动推进</button>
+      </div>
+      <p class="muted" style="margin:8px 0 4px">快捷键 <span class="kbd">Space</span> 推进一拍(焦点不在按钮/输入框时)。</p>
+      <div class="toolbar" style="margin-top:6px">
+        <button class="warn" onclick="loadScenario()">🎬 一键载入争用自测剧本</button>
+        <button onclick="resetCong(false)">清空重开(留在本页)</button>
+        <button class="danger" onclick="resetCong(true)">重置并回到原演练</button>
+      </div>
+      <p class="muted" style="margin-bottom:0">“重置并回到原演练”会清空拥塞演练并跳转 <code>/</code>; 原演练的状态与其自身重置按钮互不影响。</p>
+    </div>
+
+    <div class="panel">
+      <h2>① 两端试发(编号请求)</h2>
+      <div style="border-top:1px solid var(--line); padding-top:8px; margin-top:4px;">
+        <b>终端 HA</b>(SW1 侧, 其请求走反向链路即时到达 SW2 侧)<br>
+        <button onclick="sendReq('HA')">从 HA 发送请求 #<span id="nextseq-HA"></span></button>
+      </div>
+      <div style="border-top:1px solid var(--line); padding-top:8px; margin-top:8px;">
+        <b>终端 HB</b>(SW2 侧, 其发往 SW1 的帧进入拥塞队列)<br>
+        <button onclick="sendReq('HB')">从 HB 发送请求 #<span id="nextseq-HB"></span></button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>② 主备切换 / 免费 ARP</h2>
+      <button class="primary" id="btn-switch" onclick="act('/api/cong/switchover')">执行切主 GW1 → GW2</button>
+      <button class="cyan" onclick="act('/api/cong/garp')">新主 GW2 发送免费 ARP</button>
+      <p class="muted" style="margin-bottom:0">切主可在队列有积压时进行: 队列与 MAC 表都不变; 免费 ARP 的跨 SW1 副本作为 <span class="tag garp">免费 ARP</span> 类参与排队。</p>
+    </div>
+
+    <div class="panel">
+      <h2>③ 调度规则与三拍公平校验</h2>
+      <p class="muted" style="margin:0 0 6px">
+        队列分 <span class="tag normal">普通帧</span>(请求/应答) 与 <span class="tag garp">免费 ARP</span> 两类;
+        <b>同类按入队顺序 FIFO</b>; 两类都积压时按<b>最久未服务优先</b>轮转。
+        约束: <b>免费 ARP 与普通帧若连续三拍在拍初都有积压, 这三拍内各须发出至少一帧</b>。
+      </p>
+      <div id="fairness-box"></div>
+      <div class="muted" id="fairness-summary"></div>
+    </div>
+
+    <div class="panel">
+      <h2>④ 请求编号台账 <span class="hint">按编号区分三种结局</span></h2>
+      <div class="status-summary" id="req-summary"></div>
+      <div id="req-box"><div class="empty">暂无请求 —— 从 HA/HB 试发, 或载入自测剧本</div></div>
+    </div>
+  </div>
+
+  <!-- 右列: 拓扑/队列/发帧表/表/trace/事件 -->
+  <div>
+    <details class="script" open>
+      <summary>📋 网页自测剧本预期(两类帧争用 + 积压中切主; 点“一键载入”后逐拍核对)</summary>
+      <p class="muted" style="margin:8px 0 4px">
+        剧本从空状态重建: HA#1 即时获 GW1 应答; HB#2(Q1) 排队 1 拍后获答;
+        随后 HB#3/#4/#5 入队(Q2-Q4), <b>积压中切主 GW2</b>, 连发两份免费 ARP(Q5/Q6)。
+        之后逐拍 5 次, 预期发帧次序与等待拍数如下(等待 = 发出拍 − 入队拍):
+      </p>
+      <table>
+        <tr><th>发帧次序</th><th>队列项</th><th>类别</th><th>关联请求</th><th>入队拍</th><th>发出拍</th><th>等待拍</th><th>到达后结果</th></tr>
+        <tr><td>1</td><td>Q1</td><td><span class="tag normal">普通</span></td><td>#2 请求</td><td>0</td><td>1</td><td class="wait w1">1</td><td>到 SW1 命中 GW1(当时主)→ HB 收到应答</td></tr>
+        <tr><td>2</td><td>Q5</td><td><span class="tag garp">免费ARP</span></td><td>—</td><td>1</td><td>2</td><td class="wait w1">1</td><td>SW1 vMAC 改路 → SW2/新主</td></tr>
+        <tr><td>3</td><td>Q2</td><td><span class="tag normal">普通</span></td><td>#3 请求</td><td>1</td><td>3</td><td class="wait w2">2</td><td>vMAC 已指互联口(入端口)→ 防环丢弃, 最终无应答</td></tr>
+        <tr><td>4</td><td>Q6</td><td><span class="tag garp">免费ARP</span></td><td>—</td><td>1</td><td>4</td><td class="wait w3">3</td><td>SW1 刷新新主表项并泛洪</td></tr>
+        <tr><td>5</td><td>Q3</td><td><span class="tag normal">普通</span></td><td>#4 请求</td><td>1</td><td>5</td><td class="wait w4">4</td><td>防环丢弃, 最终无应答</td></tr>
+        <tr><td>6</td><td>Q4</td><td><span class="tag normal">普通</span></td><td>#5 请求</td><td>1</td><td>6</td><td class="wait w5">5</td><td>防环丢弃, 最终无应答</td></tr>
+      </table>
+      <p class="muted" style="margin-bottom:0">第 2-3-4 拍构成“连续三拍拍初两类均积压”窗口, 窗口内发出 ARP→普通→ARP, 两类各至少一帧 ✔。
+      剧本结束后再从 HA 试发 #6: GW2 应答帧会作为普通帧 Q7 排队, 下一拍到达 HA → #6 状态“终端已收到应答”。</p>
+    </details>
+
+    <div class="panel">
+      <h2>网络拓扑与 SW2→SW1 互联口排队</h2>
+      <div class="topo-scroll">
+      <div class="topo2">
+        <div class="side-stack">
+          <div class="node" style="border-color:#3b82f6"><b>HA</b><small>{{ terminals['HA'] }}</small></div>
+          <div class="node gw" id="node-GW1"><b>GW1</b><small>{{ gateways['GW1'] }}</small><div id="badge-GW1"></div></div>
+        </div>
+        <svg class="fan" viewBox="0 0 40 170" preserveAspectRatio="none">
+          <line x1="0" y1="30" x2="40" y2="85" stroke="#475569" stroke-width="2"/>
+          <line x1="0" y1="140" x2="40" y2="85" stroke="#475569" stroke-width="2"/>
+        </svg>
+        <div class="node sw" style="align-self:center"><b>SW1</b><small>p1 HA · p2 GW1<br>p3 → SW2(反向即时)</small></div>
+        <div class="link-cell">
+          <div class="link-title">SW2 → SW1 互联口(拥塞方向)<span class="queue-count-badge" id="queue-badge">积压 0</span></div>
+          <div class="cong-track" id="cong-track"></div>
+          <div class="link-sub">每拍最多发出 1 帧 · 同类 FIFO · 类间三拍公平<br>反向 SW1 → SW2: 即时转发, 不排队</div>
+        </div>
+        <div class="node sw" style="align-self:center"><b>SW2</b><small>p1 GW2 · p2 HB<br>p3 → SW1(先排队)</small></div>
+        <svg class="fan" viewBox="0 0 40 170" preserveAspectRatio="none">
+          <line x1="40" y1="30" x2="0" y2="85" stroke="#475569" stroke-width="2"/>
+          <line x1="40" y1="140" x2="0" y2="85" stroke="#475569" stroke-width="2"/>
+        </svg>
+        <div class="side-stack">
+          <div class="node gw" id="node-GW2"><b>GW2</b><small>{{ gateways['GW2'] }}</small><div id="badge-GW2"></div></div>
+          <div class="node" style="border-color:#3b82f6"><b>HB</b><small>{{ terminals['HB'] }}</small></div>
+        </div>
+      </div>
+      </div>
+      <p class="muted" style="margin:8px 0 0">注意: 队列中的帧<b>尚未到达</b> SW1, 因此 SW1 的源 MAC 学习/目的查表要等该帧被拍出、实际到达时才发生。</p>
+    </div>
+
+    <div class="panel">
+      <h2>发帧顺序与等待拍数 <span class="hint">值班员核心视图</span></h2>
+      <div class="wait-strip" id="wait-strip"></div>
+      <div style="overflow-x:auto">
+      <table id="send-table">
+        <tr><th>发帧次序</th><th>拍号</th><th>类别</th><th>帧类型</th><th>请求编号</th>
+            <th>入队拍</th><th>等待拍数</th><th>调度依据</th><th>实际到达后的学习/转发效果</th></tr>
+        <tbody id="send-body"><tr><td colspan="9" class="empty">尚未有帧发出 —— 推进一拍或载入剧本</td></tr></tbody>
+      </table>
+      </div>
+      <p class="muted" style="margin-bottom:0">等待拍数 = 发出拍号 − 入队时拍号(拍号从 1 起计推进; 动作在两拍之间发生时, 入队拍取当前已完成拍数)。</p>
+    </div>
+
+    <div class="panel">
+      <h2>两台交换机 MAC 表(到达才学习)</h2>
+      <div id="tables"></div>
+    </div>
+
+    <div class="panel">
+      <h2>本拍调度与逐跳处理</h2>
+      <div id="step-box"></div>
+      <div id="summary" class="muted"></div>
+      <div id="trace"></div>
+    </div>
+
+    <div class="panel">
+      <h2>事件时间线</h2>
+      <div class="events" id="events"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const VMAC = "{{ vmac }}";
+let STATE = {{ snap | tojson }};
+let autoTimer = null, busy = false;
+
+async function api(url, body=null){
+  // 拥塞页所有动作接口均为 POST(无请求体时也发 POST)
+  const opt = {method:"POST", headers:{"Content-Type":"application/json"}};
+  if (body !== null) opt.body = JSON.stringify(body);
+  const r = await fetch(url, opt);
+  STATE = await r.json();
+  if (STATE.error) alert(STATE.error);
+  render();
+  return STATE;
+}
+const act = (u) => api(u);
+function sendReq(t){ api("/api/cong/request", {terminal:t}); }
+async function stepOnce(){
+  if (busy) return;
+  busy = true;
+  try { await api("/api/cong/step"); } finally { busy = false; }
+  if (autoTimer && STATE.queue_counts.total === 0) stopAuto();
+}
+function toggleAuto(){
+  if (autoTimer){ stopAuto(); return; }
+  document.getElementById("btn-auto").classList.add("auto-on");
+  document.getElementById("btn-auto").textContent = "⏸ 暂停自动";
+  autoTimer = setInterval(stepOnce, 750);
+}
+function stopAuto(){
+  if (autoTimer){ clearInterval(autoTimer); autoTimer = null; }
+  const b = document.getElementById("btn-auto");
+  if (b){ b.classList.remove("auto-on"); b.textContent = "⏩ 自动推进"; }
+}
+async function loadScenario(){
+  stopAuto();
+  await api("/api/cong/scenario");
+}
+async function resetCong(backHome){
+  stopAuto();
+  await api("/api/cong/reset");
+  if (backHome) location.href = "/";
+}
+document.addEventListener("keydown", (e)=>{
+  if (e.code === "Space" && !/^(BUTTON|INPUT|TEXTAREA|SELECT|A)$/.test(document.activeElement.tagName)){
+    e.preventDefault(); stepOnce();
+  }
+});
+
+function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function waitClass(w){ if(w==null) return ""; return "wait w" + Math.min(w,5); }
+
+function render(){
+  // 顶部拍号 / 主徽标
+  document.getElementById("beat-pill").textContent = "第 " + STATE.beat + " 拍";
+  const mp = document.getElementById("master-pill");
+  mp.textContent = "当前主 " + STATE.active + (STATE.switched ? "(已切主)" : "(原主)");
+  mp.className = "master-pill " + (STATE.active==="GW1" ? "gw1" : "gw2");
+  for (const gw of ["GW1","GW2"]){
+    const on = STATE.active === gw;
+    document.getElementById("badge-"+gw).innerHTML =
+      `<span class="badge ${on?'on':'off'}">${on?'当前主':'备/已降级'}</span>`;
+    document.getElementById("node-"+gw).classList.toggle("gw-active", on);
+    document.getElementById("node-"+gw).classList.toggle("gw-standby", !on);
+  }
+  document.getElementById("btn-switch").disabled = STATE.switched;
+  document.getElementById("nextseq-HA").textContent = STATE.next_seq ?? "";
+  document.getElementById("nextseq-HB").textContent = STATE.next_seq ?? "";
+
+  // 拓扑队列轨道
+  const qn = STATE.queues.normal, qg = STATE.queues.garp;
+  const total = STATE.queue_counts.total;
+  document.getElementById("queue-badge").textContent = "积压 " + total;
+  const track = document.getElementById("cong-track");
+  track.classList.toggle("hot", total>0);
+  const chip = (it) => `<span class="qchip ${it.cls}">${it.qid}
+      ${it.seq!=null?("#"+it.seq):"ARP"} <span class="wt">已等${STATE.beat-it.enqueue_beat}拍</span></span>`;
+  track.innerHTML = total
+    ? qn.map(chip).join("") + qg.map(chip).join("")
+    : `<span class="q-empty">队列空 —— 有积压时这里按类显示队首/队尾, 每拍发出一帧</span>`;
+
+  // 等待拍数速览
+  const so = STATE.send_order;
+  const line = (cls, label) => {
+    const items = so.filter(i=>i.cls===cls);
+    if (!items.length) return `<div class="wait-line"><b><span class="tag ${cls}">${label}</span></b>尚无已发出帧</div>`;
+    return `<div class="wait-line"><b><span class="tag ${cls}">${label}</span></b>` +
+      items.map(i=>`<span title="${esc(i.qid)}">${i.qid}${i.seq!=null?(" #"+i.seq):""} 等 <b class="${waitClass(i.wait_beats)}" style="display:inline">${i.wait_beats}</b> 拍(第${i.send_beat}拍发)</span>`).join(" · ") +
+      `</div>`;
+  };
+  document.getElementById("wait-strip").innerHTML =
+    line("garp","免费 ARP 等待") + line("normal","普通帧等待");
+
+  // 发帧顺序表
+  const tb = document.getElementById("send-body");
+  if (!so.length){
+    tb.innerHTML = `<tr><td colspan="9" class="empty">尚未有帧发出 —— 推进一拍或载入剧本</td></tr>`;
+  } else {
+    tb.innerHTML = so.map(i=>`
+      <tr>
+        <td><b>#${i.sent_order}</b></td>
+        <td>第 ${i.send_beat} 拍</td>
+        <td><span class="tag ${i.cls}">${i.cls_label}</span></td>
+        <td><span class="tag ${i.kind}">${i.kind_label}</span></td>
+        <td>${i.seq!=null?`<span class="seq">#${i.seq}</span>`:"—"}</td>
+        <td>${i.enqueue_beat}</td>
+        <td class="wait ${waitClass(i.wait_beats)}">${i.wait_beats}</td>
+        <td style="min-width:200px">${esc(i.schedule_reason)}</td>
+        <td style="min-width:260px" class="muted">${esc(i.effect)}</td>
+      </tr>`).join("");
+  }
+
+  // 公平窗口
+  const fw = document.getElementById("fairness-box");
+  const wins = (STATE.fairness_windows||[]).slice().reverse();
+  fw.innerHTML = wins.length ? wins.map(w=>`
+    <div class="fw ${w.ok?'ok':'bad'}">
+      <span class="beats">拍 ${w.beats.join("-")}</span> ·
+      拍初积压 普通[${w.start_backlog.map(s=>s.normal).join("/")}] ARP[${w.start_backlog.map(s=>s.garp).join("/")}]<br>
+      ${esc(w.detail)}
+    </div>`).join("") : `<div class="empty">尚未形成满 3 拍的滚动窗口; 连续推进后在此给出三拍公平校验。</div>`;
+  document.getElementById("fairness-summary").textContent =
+    "公平约束违反次数: " + STATE.fairness_violations +
+    (STATE.beats.length ? `; 已推进 ${STATE.beat} 拍(其中空转 ${STATE.beats.filter(b=>b.idle).length} 拍)` : "");
+
+  // 请求台账
+  const reqs = STATE.requests;
+  const cnt = {queued:0, answered:0, no_answer:0};
+  reqs.forEach(r=>cnt[r.status]++);
+  document.getElementById("req-summary").innerHTML = `
+    <div class="box q"><span class="n">${cnt.queued}</span><span class="l">仍在排队/在途</span></div>
+    <div class="box a"><span class="n">${cnt.answered}</span><span class="l">终端已收到应答</span></div>
+    <div class="box x"><span class="n">${cnt.no_answer}</span><span class="l">最终无应答</span></div>`;
+  const rb = document.getElementById("req-box");
+  rb.innerHTML = reqs.length ? reqs.slice().reverse().map(r=>`
+    <div class="req-card st-${r.status}">
+      <div class="head">
+        <span class="seq">请求 #${r.seq}</span>
+        <b>${r.terminal}</b><span class="muted">(${r.terminal_mac})</span>
+        <span class="tag ${r.status}">${r.status_label}</span>
+        <span class="muted">入号拍 ${r.created_beat}${r.answer_beat!=null?(" · 落点拍 "+r.answer_beat):""}</span>
+      </div>
+      <div class="detail"><b>当前阶段:</b> ${esc(r.stage)}</div>
+      ${r.answer_note?`<div class="detail" style="color:#86efac">✔ ${esc(r.answer_note)}</div>`:""}
+      ${r.no_answer_reason?`<div class="detail" style="color:#fca5a5">✘ ${esc(r.no_answer_reason)}</div>`:""}
+      ${r.queue_qids.length?`<div class="detail muted">关联队列项: ${r.queue_qids.map(q=>`<code>${esc(q)}</code>`).join(" ")}</div>`:""}
+      ${r.timeline.length?`<ul class="tl">${r.timeline.slice(-4).map(t=>`<li>${esc(t)}</li>`).join("")}</ul>`:""}
+    </div>`).join("") : `<div class="empty">暂无请求 —— 从 HA/HB 试发, 或载入自测剧本</div>`;
+
+  // MAC 表
+  const tb2 = document.getElementById("tables");
+  tb2.innerHTML = ["SW1","SW2"].map(sw=>{
+    const rows = Object.entries(STATE.mac_tables[sw]||{});
+    const body = rows.length ? rows.map(([mac,e])=>`
+      <tr><td><code>${mac}</code>${mac===VMAC?' <span class="tag request">vMAC</span>':''}</td>
+          <td>端口 ${e.port}</td><td>经 ${esc(e.via)}</td>
+          <td><span class="tag ${e.origin==='old_master'?'normal':e.origin==='new_master'?'answered':'request'}">
+            ${e.origin==='old_master'?'旧主学来':e.origin==='new_master'?'新主学来':'终端学来'}</span></td></tr>`).join("")
+      : `<tr><td colspan="4" class="empty">空表 —— 到达帧的未知目的将泛洪</td></tr>`;
+    return `<div style="margin-bottom:12px"><b>${sw}</b>
+      <table><tr><th>MAC</th><th>端口</th><th>对端</th><th>表项来源</th></tr>${body}</table></div>`;
+  }).join("");
+
+  // 本拍调度框
+  const sb = document.getElementById("step-box");
+  const ls = STATE.last_step;
+  if (!ls){ sb.innerHTML = `<div class="empty">尚未推进节拍。</div>`; }
+  else if (ls.idle){ sb.innerHTML = `<div class="step-box">第 <b>${ls.beat}</b> 拍: 队列无积压, 空转。</div>`; }
+  else {
+    sb.innerHTML = `<div class="step-box">
+      第 <b>${ls.beat}</b> 拍发出第 <b>#${ls.sent_order}</b> 帧
+      <span class="tag ${ls.cls}">${ls.cls_label}</span> ${esc(ls.qid)}
+      ${ls.seq!=null?`关联请求 <span class="seq">#${ls.seq}</span>`:"(免费 ARP)"}
+      · 入队拍 ${ls.enqueue_beat} → 发出拍 ${ls.beat} · <b class="wait ${waitClass(ls.wait_beats)}">等待 ${ls.wait_beats} 拍</b><br>
+      <span class="muted">调度: ${esc(ls.schedule_reason)}</span><br>
+      <span class="muted">公平窗口: ${esc(ls.window_detail)}</span></div>`;
+  }
+
+  // trace
+  document.getElementById("summary").textContent = STATE.last_action_summary || "";
+  const tr = document.getElementById("trace");
+  const hops = STATE.last_action_trace || [];
+  if (!hops.length){
+    tr.innerHTML = `<div class="empty">本动作/本拍无交换机逐跳记录(如切主/重置)。</div>`;
+  } else {
+    tr.innerHTML = hops.map(h=>{
+      const flip = h.learned && h.detail.includes("改路");
+      const learn = h.learned ? `学习 <code>${h.learned.mac}</code> → 端口${h.learned.port}(经 ${esc(h.learned.via)})` : "不学习";
+      const fwd = h.flooded ? "泛洪出端口 " + h.out_ports.join(",")
+                  : h.dropped ? "丢弃(入端口即命中端口)"
+                  : "单播转发 → 端口" + h.out_ports.join(",");
+      return `<div class="hop ${flip?'flip':''}"><b>${h.switch}</b> 端口${h.in_port}入帧:
+        ${learn}; 目的 <code>${h.lookup_mac}</code>: ${esc(fwd)}${h.queued_qid?`; <span style="color:#fca5a5">→ 拥塞边, 入队 ${esc(h.queued_qid)}</span>`:""}<br>
+        <span class="muted">${esc(h.detail)}</span></div>`;
+    }).join("");
+  }
+
+  // 事件
+  document.getElementById("events").innerHTML = STATE.events.slice().reverse().map(e=>
+    `<div class="ev k-${e.kind}"><span class="idx">#${e.index}</span><span class="pill">${esc(e.kind)}</span><span>${esc(e.text)}</span></div>`
+  ).join("");
+}
+
+// 初始渲染(状态由模板注入, 与首屏服务端快照一致)
+render();
+</script>
+</body>
+</html>

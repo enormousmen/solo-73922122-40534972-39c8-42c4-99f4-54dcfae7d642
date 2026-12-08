@@ -89,11 +89,23 @@
 <header>
   <h1>主备网关切换 × 交换机 MAC 学习 演练</h1>
   <span class="sub">两台交换机各接一台网关(GW1/GW2 共享虚拟 MAC <code>{{ vmac }}</code>)和一个终端(HA/HB) · 源 MAC 学习入端口 · 目的未知则泛洪</span>
+  <button class="primary" style="margin-left:auto" onclick="enterCong()">🚦 进入拥塞节拍演练(SW2→SW1 排队 · 逐拍)</button>
 </header>
 
 <div class="wrap">
   <!-- 左列 -->
   <div>
+    <div class="panel" style="border-color:#b45309; background:#2a1d0e;">
+      <h2 style="color:#fbbf24">🚦 新演练: 互联口拥塞 · 节拍排队</h2>
+      <p class="muted" style="margin:0 0 8px">
+        值班员视角: <b style="color:#fcd34d">SW2 发往 SW1 的互联口帧先排队、每拍只发一帧, 反向即时转发</b>;
+        可逐拍看清<b style="color:#7dd3fc">免费 ARP</b> 与<b style="color:#fcd34d">普通试发</b>各等几拍、
+        发帧顺序与请求三态(仍在排队 / 终端已收到应答 / 最终无应答), 并支持积压中切主与两类帧公平争用。
+      </p>
+      <button class="warn" onclick="enterCong()">从空状态进入拥塞演练 →</button>
+      <span class="muted">独立页面 <code>/congestion</code>, 本页(原即时演练)状态不受影响; 拥塞页重置后回到本页。</span>
+    </div>
+
     <div id="recovery-box"></div>
 
     <div class="panel">
@@ -179,6 +191,11 @@ async function api(url, method="POST", body=null){
 const act = (u) => api(u);
 function sendReq(t){
   api("/api/request", "POST", {terminal:t, hold:document.getElementById("hold-"+t).checked});
+}
+async function enterCong(){
+  // 从空状态进入: 先把拥塞引擎重置为初始空状态, 再打开拥塞演练页
+  try { await fetch("/api/cong/reset", {method:"POST"}); } catch(e){}
+  location.href = "/congestion";
 }
 function release(id){ api("/api/release/"+id); }
 function discard(id){ if(confirm("丢弃这份旧应答?")) api("/api/discard/"+id); }
